@@ -12,6 +12,8 @@ extern char *initOlm(char *configJSON);
 extern char *startTunnel(int fd, char *configJSON);
 extern char *addDevice(int fd);
 extern char *stopTunnel();
+extern int takeRestartRequest();
+extern char *restartTunnel(int fd);
 extern long getNetworkSettingsVersion();
 extern char *getNetworkSettings();
 extern char *setPowerMode(char *mode);
@@ -93,6 +95,21 @@ JNIEXPORT jstring JNICALL Java_net_pangolin_Pangolin_PacketTunnel_GoBackend_setS
 	const char *servers_str = (*env)->GetStringUTFChars(env, serversJSON, 0);
 	char *result = setSystemDNS((char *)servers_str);
 	(*env)->ReleaseStringUTFChars(env, serversJSON, servers_str);
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
+JNIEXPORT jboolean JNICALL Java_net_pangolin_Pangolin_PacketTunnel_GoBackend_takeRestartRequest(JNIEnv *env, jclass c)
+{
+	return takeRestartRequest() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_net_pangolin_Pangolin_PacketTunnel_GoBackend_restartTunnel(JNIEnv *env, jclass c, jint fd)
+{
+	char *result = restartTunnel(fd);
 	if (!result)
 		return NULL;
 	jstring ret = (*env)->NewStringUTF(env, result);
