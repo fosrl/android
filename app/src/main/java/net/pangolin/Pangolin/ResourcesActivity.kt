@@ -19,7 +19,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -86,7 +85,7 @@ class ResourcesViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         // A new account or org starts the list over; logging out clears it.
         viewModelScope.launch {
-            scope.distinctUntilChanged().collect { load() }
+            scope.collect { load() }
         }
     }
 
