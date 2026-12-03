@@ -21,6 +21,19 @@ sealed class APIError : Exception() {
     data class NetworkError(val originalError: Throwable) : APIError()
     data class DecodingError(val originalError: Throwable) : APIError()
 
+    /**
+     * Whether the session is no longer accepted, so the user has to log in again: a 401, or a
+     * 403 whose message says the session expired or is invalid. Other 403s (no access to an
+     * org, a policy not met) aren't fixed by logging in again.
+     */
+    val requiresReauthentication: Boolean
+        get() {
+            if (this !is HttpError) return false
+            if (status == 401) return true
+            if (status != 403 || body == null) return false
+            return body.startsWith("Your session has expired") || body.startsWith("Your session is invalid")
+        }
+
     override val message: String?
         get() = when (this) {
             is InvalidURL -> "Invalid URL"
@@ -65,6 +78,9 @@ class APIClient(
         get() = _baseURL
     
     var onUnauthorized: (() -> Unit)? = null
+
+    /** Servers that reject the launcher's `resourceType` filter (they predate it). */
+    private val serversWithoutResourceTypeFilter = java.util.Collections.synchronizedSet(HashSet<String>())
 
     init {
         this._baseURL = normalizeBaseURL(_baseURL)
@@ -306,6 +322,63 @@ class APIClient(
         }
         return gateways
     }
+
+    /**
+     * One page of the private resources the current user can reach in the org, as the launcher
+     * lists them: searched and paginated on the server, sorted by name.
+     *
+     * Servers that predate the `resourceType` filter reject it as an unknown parameter (400).
+     * Those get the unfiltered list, with public resources dropped here, so a page may hold
+     * fewer than [pageSize] items while `pagination` still counts every resource.
+     */
+    suspend fun listLauncherPrivateResources(
+        orgId: String,
+        query: String,
+        page: Int,
+        pageSize: Int
+    ): ListLauncherResourcesResponse {
+        val params = linkedMapOf(
+            "groupBy" to "none",
+            "groupKey" to "__all__",
+            "sort_by" to "name",
+            "order" to "asc",
+            "page" to page.toString(),
+            "pageSize" to pageSize.toString()
+        )
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) params["query"] = trimmed
+
+        val path = "/org/${encode(orgId)}/launcher/resources"
+        val server = _baseURL
+        val result: ListLauncherResourcesResponse = if (server in serversWithoutResourceTypeFilter) {
+            parseResponse(makeRequest("GET", withQuery(path, params)))
+        } else {
+            try {
+                parseResponse(makeRequest("GET", withQuery(path, params + ("resourceType" to "site"))))
+            } catch (e: APIError.HttpError) {
+                if (e.status != 400) throw e
+                val unfiltered: ListLauncherResourcesResponse = parseResponse(makeRequest("GET", withQuery(path, params)))
+                serversWithoutResourceTypeFilter.add(server)
+                unfiltered
+            }
+        }
+        return result.copy(resources = result.resources.filter { it.isPrivate })
+    }
+
+    /**
+     * Drops the server's cached launcher results for this user, so the next list request
+     * reflects changes made in the last minute. Same as the web launcher's refresh.
+     */
+    suspend fun invalidateLauncherCache(orgId: String) {
+        val response = makeRequest("POST", "/org/${encode(orgId)}/launcher/invalidate-cache", "")
+        parseResponse<EmptyResponse>(response)
+    }
+
+    private fun encode(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun withQuery(path: String, params: Map<String, String>): String =
+        path + "?" + params.entries.joinToString("&") { (key, value) -> "${encode(key)}=${encode(value)}" }
 
     suspend fun createOlm(userId: String, name: String): CreateOlmResponse {
         val requestBody = json.encodeToString(CreateOlmRequest(name))
