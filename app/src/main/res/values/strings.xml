@@ -20,6 +20,45 @@
     <string name="excluded_apps_show_system">Show system apps</string>
     <string name="excluded_apps_clear">Clear all</string>
 
+    <!-- Resources -->
+    <string name="resources_title">Resources</string>
+    <string name="resources_search">Search resources</string>
+    <string name="resources_search_sites">Search sites</string>
+    <string name="resources_in_use">In Use</string>
+    <string name="resources_loading_more">Loading more resources</string>
+    <string name="resources_error_title">Couldn\'t Load Resources</string>
+    <string name="resources_try_again">Try Again</string>
+    <string name="resources_no_results_title">No Results</string>
+    <string name="resources_no_results">No resources match “%s”.</string>
+    <string name="resources_empty_title">No Resources</string>
+    <string name="resources_empty">You don\'t have access to any private resources in this organization.</string>
+    <string name="resources_not_logged_in_title">Not Logged In</string>
+    <string name="resources_not_logged_in">Log in to see the resources you can access.</string>
+    <string name="resources_no_org_title">No Organization</string>
+    <string name="resources_no_org">Choose an organization to see its resources.</string>
+    <string name="resources_server_down_title">Server Unreachable</string>
+    <string name="resources_server_down">Resources will load once the server can be reached.</string>
+    <string name="resources_unsupported_title">Resources Unavailable</string>
+    <string name="resources_unsupported">This server can\'t list resources. Update Pangolin to use this.</string>
+    <string name="resources_open_in_browser">Open in Browser</string>
+    <string name="resources_copy_ssh">Copy SSH Command</string>
+    <string name="resources_copy_address">Copy Address</string>
+    <string name="resources_copied">Copied</string>
+    <string name="resources_use_exit_node">Use as Exit Node</string>
+    <string name="resources_stop_exit_node">Stop Using as Exit Node</string>
+    <string name="resources_exit_node_locked">Your organization chooses the exit node, so it can\'t be changed here.</string>
+    <string name="resources_connect_notice">Connect to Pangolin to reach this resource.</string>
+    <string name="resources_connect">Connect</string>
+    <string name="resources_type">Type</string>
+    <string name="resources_address">Address</string>
+    <string name="resources_labels">Labels</string>
+    <string name="resources_no_sites">No sites</string>
+    <string name="resources_show_all_sites">Show All %d Sites</string>
+    <string name="resources_sites_title">Sites</string>
+    <string name="resources_no_sites_match">No sites match “%s”.</string>
+    <string name="resources_online">Online</string>
+    <string name="resources_offline">Offline</string>
+
     <!-- Navigation Drawer -->
     <string name="navigation_drawer_open">Open navigation drawer</string>
     <string name="navigation_drawer_close">Close navigation drawer</string>

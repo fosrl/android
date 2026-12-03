@@ -61,6 +61,10 @@
             android:label="Logs"
             android:parentActivityName=".AboutActivity" />
         <activity
+            android:name=".ResourcesActivity"
+            android:exported="false"
+            android:label="@string/resources_title" />
+        <activity
             android:name=".StatusActivity"
             android:exported="false"
             android:label="Status" />
