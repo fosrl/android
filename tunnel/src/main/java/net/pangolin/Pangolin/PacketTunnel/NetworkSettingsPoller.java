@@ -209,6 +209,10 @@ public class NetworkSettingsPoller {
             }
 
             try {
+                // A server-requested restart replaces the interface, so handle it
+                // before looking at settings; the restarted tunnel's settings then
+                // arrive as newer versions.
+                goBackend.restartIfRequested();
                 checkForSettingsUpdate();
                 consecutiveErrors = 0; // Reset on success
             } catch (Exception e) {

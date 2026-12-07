@@ -98,6 +98,10 @@ public final class GoBackend implements Backend {
 
     private static native String addDevice(int fd);
 
+    private static native boolean takeRestartRequest();
+
+    private static native String restartTunnel(int fd);
+
     private static native long getNetworkSettingsVersion();
 
     private static native String getNetworkSettings();
@@ -417,6 +421,77 @@ public final class GoBackend implements Backend {
         }
     }
 
+    /**
+     * Establishes a minimal interface so olm has a TUN device to start on. The real
+     * addresses and routes replace it once olm publishes network settings (see
+     * {@link #applyNetworkSettings}).
+     */
+    @Nullable
+    private static ParcelFileDescriptor establishPlaceholderInterface(
+            final VpnService service, final Tunnel tunnel, final TunnelConfig config) {
+        final VpnService.Builder builder = service.getBuilder();
+        builder.setSession(tunnel.getName());
+
+        // Set a minimal MTU
+        builder.setMtu(config.getMtu());
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            builder.setMetered(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            service.setUnderlyingNetworks(null);
+
+        builder.setBlocking(true);
+
+        // add a dummy address so we can get the interface up. We will change it later...
+        builder.addAddress("169.254.169.254", 32);
+
+        applyExcludedApplications(builder, config.getExcludedApplications());
+
+        return builder.establish();
+    }
+
+    /**
+     * Carries out a restart the server requested (olm/restart), if one is pending.
+     * Called from the network settings poller. olm closes its TUN descriptor when it
+     * stops, so it cannot restart on its own; this hands it a freshly established
+     * placeholder interface instead. The VpnService keeps running, and the poller
+     * applies the real settings once olm registers again.
+     */
+    void restartIfRequested() {
+        if (!takeRestartRequest())
+            return;
+
+        final Tunnel tunnel = currentTunnel;
+        final TunnelConfig config = currentConfig;
+        final VpnService service = vpnService.getNow(null);
+        if (!tunnelActive || tunnel == null || config == null || service == null) {
+            Log.w(TAG, "Ignoring restart request: tunnel is not active");
+            return;
+        }
+
+        Log.i(TAG, "Restarting tunnel at the server's request");
+        final ParcelFileDescriptor tun;
+        try {
+            tun = establishPlaceholderInterface(service, tunnel, config);
+        } catch (final Exception e) {
+            Log.e(TAG, "Failed to establish interface for restart", e);
+            return;
+        }
+        if (tun == null) {
+            Log.e(TAG, "builder.establish() returned null - cannot restart tunnel");
+            return;
+        }
+
+        // Traffic is down until olm registers again and its settings are applied.
+        networkSettingsApplied.set(false);
+
+        // Go owns the fd from here, including on error.
+        final String result = restartTunnel(tun.detachFd());
+        Log.d(TAG, "restartTunnel() returned: " + result);
+        if (result == null || result.startsWith("Error:"))
+            Log.e(TAG, "Failed to restart tunnel: " + result);
+    }
+
     /** Returns whether Android established and Go accepted the current session's settings. */
     public boolean hasAppliedNetworkSettings() {
         return networkSettingsApplied.get();
@@ -555,27 +630,8 @@ public final class GoBackend implements Backend {
            // hardcoded fallback by the time startTunnel() below reaches that check.
            startSystemDnsMonitoring();
 
-           // Create VPN builder
-           final VpnService.Builder builder = service.getBuilder();
-           builder.setSession(tunnel.getName());
-
-           // Set a minimal MTU
-           builder.setMtu(config.getMtu());
-
-           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-               builder.setMetered(false);
-           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-               service.setUnderlyingNetworks(null);
-
-           builder.setBlocking(true);
-
-           // add a dummy address so we can get the interface up. We will change it later...
-           builder.addAddress("169.254.169.254", 32);
-
-           applyExcludedApplications(builder, config.getExcludedApplications());
-
            // Establish the tunnel to get a file descriptor
-           currentTunFd = builder.establish();
+           currentTunFd = establishPlaceholderInterface(service, tunnel, config);
            if (currentTunFd == null) {
                stopSystemDnsMonitoring();
                throw new BackendException(Reason.TUN_CREATION_ERROR);

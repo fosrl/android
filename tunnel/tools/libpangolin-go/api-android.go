@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	olmpkg "github.com/fosrl/olm/olm"
@@ -63,6 +64,12 @@ var (
 	tunnelMutex      sync.Mutex
 	olmContext       context.Context
 	olmInstance      *olmpkg.Olm
+
+	// restartRequested is set by olm's OnRestart hook when the server asks
+	// the client to restart. Java polls it with takeRestartRequest and answers
+	// with restartTunnel, since only the VpnService can establish the new
+	// interface olm needs.
+	restartRequested atomic.Bool
 )
 
 // olmVersionOverride is the version of the github.com/fosrl/olm module this
@@ -110,6 +117,10 @@ func initOlm(configJSON *C.char) *C.char {
 		Version:    config.Version,
 		Agent:      config.Agent,
 		OlmVersion: olmVersionOverride,
+		OnRestart: func() {
+			appLogger.Info("Server requested a tunnel restart")
+			restartRequested.Store(true)
+		},
 	}
 
 	// Initialize OLM with context and config
@@ -138,8 +149,6 @@ func startTunnel(fd C.int, configJSON *C.char) *C.char {
 	}
 
 	tunnelRunning = true
-	tunnelGeneration++
-	generation := tunnelGeneration
 
 	// Parse JSON configuration
 	configStr := C.GoString(configJSON)
@@ -184,10 +193,24 @@ func startTunnel(fd C.int, configJSON *C.char) *C.char {
 		return C.CString(fmt.Sprintf("Error: Failed to start API: %v", err))
 	}
 
+	// A restart request left over from a previous tunnel does not apply.
+	restartRequested.Store(false)
+
 	// Start OLM tunnel with config
 	appLogger.Info("Starting OLM tunnel...")
+	runTunnelLocked(olmConfig)
+
+	appLogger.Debug("Start tunnel completed successfully")
+	return C.CString("Tunnel started")
+}
+
+// runTunnelLocked starts olm's tunnel on its own goroutine as a new
+// generation. Must be called with tunnelMutex held.
+func runTunnelLocked(config olmpkg.TunnelConfig) {
+	tunnelGeneration++
+	generation := tunnelGeneration
 	go func() {
-		olmInstance.StartTunnel(olmConfig)
+		olmInstance.StartTunnel(config)
 		appLogger.Info("OLM tunnel stopped")
 
 		// Update tunnel state when OLM stops, unless a newer tunnel has
@@ -198,9 +221,45 @@ func startTunnel(fd C.int, configJSON *C.char) *C.char {
 		}
 		tunnelMutex.Unlock()
 	}()
+}
 
-	appLogger.Debug("Start tunnel completed successfully")
-	return C.CString("Tunnel started")
+// takeRestartRequest reports whether the server asked for a restart since
+// the last call, and clears the request.
+//
+//export takeRestartRequest
+func takeRestartRequest() C.int {
+	if restartRequested.Swap(false) {
+		return 1
+	}
+	return 0
+}
+
+// restartTunnel stops olm and starts it again on fd, a freshly established
+// VpnService interface. olm takes ownership of fd, including on error.
+//
+//export restartTunnel
+func restartTunnel(fd C.int) *C.char {
+	tunnelMutex.Lock()
+	defer tunnelMutex.Unlock()
+
+	if !tunnelRunning || olmInstance == nil {
+		_ = syscall.Close(int(fd))
+		appLogger.Warn("Ignoring restart: tunnel is not running")
+		return C.CString("Error: Tunnel not running")
+	}
+
+	appLogger.Info("Restarting tunnel at the server's request")
+
+	// Read before stopping: StopTunnel clears the gateway status it uses.
+	config := olmInstance.RestartTunnelConfig(uint32(fd))
+
+	if err := olmInstance.StopTunnel(); err != nil {
+		appLogger.Error("Failed to stop tunnel for restart: %v", err)
+	}
+
+	runTunnelLocked(config)
+
+	return C.CString("Tunnel restarted")
 }
 
 //export addDevice
