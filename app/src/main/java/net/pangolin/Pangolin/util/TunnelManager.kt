@@ -30,6 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.pangolin.Pangolin.PacketTunnel.BackendException
 import net.pangolin.Pangolin.PacketTunnel.GoBackend
 import net.pangolin.Pangolin.PacketTunnel.InitConfig
+import net.pangolin.Pangolin.PacketTunnel.MatchDomain as TunnelMatchDomain
 import net.pangolin.Pangolin.PacketTunnel.Tunnel
 import net.pangolin.Pangolin.PacketTunnel.TunnelConfig
 import net.pangolin.Pangolin.tile.PangolinTileService
@@ -368,7 +369,7 @@ class TunnelManager private constructor(
                     .setOverrideDNS(overrideDns)
                     .setTunnelDNS(tunnelDns)
                     .setExitNodeTakesPrecedence(exitNodeTakesPrecedence)
-                    .setMatchDomains(config.matchDomains.orEmpty())
+                    .setMatchDomains(config.matchDomains.orEmpty().map { TunnelMatchDomain(it.domain, it.servers, it.tunnel) })
                     .setFingerprint(initialFingerprint.toMap())
                     .setPostures(initialPostures.toMap())
                     .setGateway(savedGateway?.siteResourceId ?: 0, savedGateway?.siteIds ?: emptyList())

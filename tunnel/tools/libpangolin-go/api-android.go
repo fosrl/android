@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	olmdns "github.com/fosrl/olm/dns"
 	olmpkg "github.com/fosrl/olm/olm"
 )
 import "time"
@@ -29,23 +30,23 @@ type InitOlmConfig struct {
 
 // StartTunnelConfig represents the JSON configuration for startTunnel
 type StartTunnelConfig struct {
-	Endpoint                string         `json:"endpoint"`
-	ID                      string         `json:"id"`
-	Secret                  string         `json:"secret"`
-	MTU                     int            `json:"mtu"`
-	DNS                     string         `json:"dns"`
-	Holepunch               bool           `json:"holepunch"`
-	PingIntervalSeconds     int            `json:"pingIntervalSeconds"`
-	PingTimeoutSeconds      int            `json:"pingTimeoutSeconds"`
-	UserToken               string         `json:"userToken"`
-	OrgID                   string         `json:"orgId"`
-	UpstreamDNS             []string       `json:"upstreamDNS"`
-	OverrideDNS             bool           `json:"overrideDNS"`
-	TunnelDNS               bool           `json:"tunnelDNS"`
-	ExitNodeTakesPrecedence bool           `json:"exitNodeTakesPrecedence"`
-	MatchDomains            []string       `json:"matchDomains"`
-	Fingerprint             map[string]any `json:"fingerprint"`
-	Postures                map[string]any `json:"postures"`
+	Endpoint                string               `json:"endpoint"`
+	ID                      string               `json:"id"`
+	Secret                  string               `json:"secret"`
+	MTU                     int                  `json:"mtu"`
+	DNS                     string               `json:"dns"`
+	Holepunch               bool                 `json:"holepunch"`
+	PingIntervalSeconds     int                  `json:"pingIntervalSeconds"`
+	PingTimeoutSeconds      int                  `json:"pingTimeoutSeconds"`
+	UserToken               string               `json:"userToken"`
+	OrgID                   string               `json:"orgId"`
+	UpstreamDNS             []string             `json:"upstreamDNS"`
+	OverrideDNS             bool                 `json:"overrideDNS"`
+	TunnelDNS               bool                 `json:"tunnelDNS"`
+	ExitNodeTakesPrecedence bool                 `json:"exitNodeTakesPrecedence"`
+	MatchDomains            []olmdns.MatchDomain `json:"matchDomains"`
+	Fingerprint             map[string]any       `json:"fingerprint"`
+	Postures                map[string]any       `json:"postures"`
 
 	// GatewaySiteResourceID/GatewaySiteIDs, when set, establish the exit node (gateway) as the
 	// tunnel comes up. The resource ID is what olm uses to apply later server-pushed changes

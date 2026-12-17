@@ -50,13 +50,68 @@ class ClientSettingsTest {
 
     @Test
     fun matchDomainsFollowTheSamePrecedence() {
-        val org = OrgConfig(matchDomains = listOf("*.org.internal"))
+        val org = OrgConfig(matchDomains = listOf(MatchDomain("*.org.internal")))
 
         assertNull(effectiveConfig(global, null, null).matchDomains)
-        assertEquals(listOf("*.org.internal"), effectiveConfig(global, org, null).matchDomains)
+        assertEquals(listOf(MatchDomain("*.org.internal")), effectiveConfig(global, org, null).matchDomains)
         assertEquals(
-            listOf("*.corp.internal"),
+            listOf(MatchDomain("*.corp.internal")),
             effectiveConfig(global, org, ClientSettings(matchDomains = listOf("*.corp.internal"))).matchDomains
+        )
+    }
+
+    @Test
+    fun serverRoutesWinOverPlainMatchDomains() {
+        val routes = listOf(
+            MatchDomain("*.corp.internal", servers = listOf("10.0.0.53"), tunnel = true),
+            MatchDomain("*.lan")
+        )
+        val server = ClientSettings(matchDomains = listOf("*.corp.internal", "*.lan"), matchDomainRoutes = routes)
+        assertEquals(routes, effectiveConfig(global, null, server).matchDomains)
+
+        // An older server sends only the plain list.
+        assertEquals(
+            listOf(MatchDomain("*.lan")),
+            ClientSettings(matchDomains = listOf("*.lan"), matchDomainRoutes = emptyList()).managedMatchDomains
+        )
+        assertNull(ClientSettings().managedMatchDomains)
+    }
+
+    @Test
+    fun matchDomainsReadStringsAndObjects() {
+        val json = Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<OrgConfig>(
+            """{"matchDomains":["*.lan",{"domain":"*.corp.internal","servers":["10.0.0.53"],"tunnel":true},""" +
+                """{"domain":"*.home.arpa","servers":["192.168.1.1:5353"],"tunnel":false},{"domain":"*.only"}]}"""
+        )
+        assertEquals(
+            listOf(
+                MatchDomain("*.lan"),
+                MatchDomain("*.corp.internal", listOf("10.0.0.53"), true),
+                MatchDomain("*.home.arpa", listOf("192.168.1.1:5353"), false),
+                MatchDomain("*.only")
+            ),
+            parsed.matchDomains
+        )
+
+        // Plain entries are written back as bare strings, so older versions can still read them.
+        assertEquals(
+            """{"matchDomains":["*.lan",{"domain":"*.corp.internal","servers":["10.0.0.53"],"tunnel":true},""" +
+                """{"domain":"*.home.arpa","servers":["192.168.1.1:5353"],"tunnel":false},"*.only"]}""",
+            json.encodeToString(OrgConfig.serializer(), parsed)
+        )
+    }
+
+    @Test
+    fun decodesServerMatchDomainRoutes() {
+        val json = Json { ignoreUnknownKeys = true }
+        val parsed = json.decodeFromString<MyClientSettingsResponse>(
+            """{"settings":{"matchDomains":["*.corp.internal"],""" +
+                """"matchDomainRoutes":[{"domain":"*.corp.internal","servers":["10.0.0.53"]}]}}"""
+        )
+        assertEquals(
+            listOf(MatchDomain("*.corp.internal", listOf("10.0.0.53"))),
+            parsed.settings?.managedMatchDomains
         )
     }
 
@@ -92,7 +147,7 @@ class ClientSettingsTest {
 
     @Test
     fun exitNodeAndMatchDomainsAreNotTheOrgsOwnSettings() {
-        val org = OrgConfig(exitNodeResourceId = 7, matchDomains = listOf("*.internal"))
+        val org = OrgConfig(exitNodeResourceId = 7, matchDomains = listOf(MatchDomain("*.internal")))
         assertEquals(false, org.hasOwnSettings)
         assertEquals(true, org.copy(mtu = 1300).hasOwnSettings)
         assertEquals(true, OrgConfig(primaryDNSServer = "").hasOwnSettings)
@@ -104,12 +159,12 @@ class ClientSettingsTest {
             dnsOverrideEnabled = false,
             mtu = 1300,
             exitNodeResourceId = 7,
-            matchDomains = listOf("*.internal")
+            matchDomains = listOf(MatchDomain("*.internal"))
         )
         val reset = org.withoutOwnSettings()
         assertEquals(false, reset.hasOwnSettings)
         assertEquals(7, reset.exitNodeResourceId)
-        assertEquals(listOf("*.internal"), reset.matchDomains)
+        assertEquals(listOf(MatchDomain("*.internal")), reset.matchDomains)
         assertTrue(OrgConfig(mtu = 1300).withoutOwnSettings().isEmpty)
     }
 }
