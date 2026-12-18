@@ -91,6 +91,7 @@ class ScopedPreferenceDataStore(private val configManager: ConfigManager) : Pref
                 add(KEY_SECONDARY_DNS)
             }
             if (server.mtu != null) add(KEY_MTU)
+            if (!server.managedMatchDomains.isNullOrEmpty()) add(KEY_MATCH_DOMAINS)
         }
     }
 
@@ -101,6 +102,8 @@ class ScopedPreferenceDataStore(private val configManager: ConfigManager) : Pref
         const val KEY_PRIMARY_DNS = "primaryDNSServer"
         const val KEY_SECONDARY_DNS = "secondaryDNSServer"
         const val KEY_MTU = "mtu"
+        /** The Match Domains row, which opens its own screen rather than storing a value here. */
+        const val KEY_MATCH_DOMAINS = ConfigManager.KEY_MATCH_DOMAINS
 
         val BOOLEAN_KEYS = listOf(KEY_OVERRIDE_DNS, KEY_TUNNEL_DNS, KEY_EXIT_NODE_PRECEDENCE)
         val STRING_KEYS = listOf(KEY_PRIMARY_DNS, KEY_SECONDARY_DNS, KEY_MTU)

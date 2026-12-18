@@ -154,7 +154,7 @@ class ClientSettingsTest {
     }
 
     @Test
-    fun resettingKeepsExitNodeAndMatchDomains() {
+    fun resettingKeepsExitNodeButNotMatchDomains() {
         val org = OrgConfig(
             dnsOverrideEnabled = false,
             mtu = 1300,
@@ -164,7 +164,20 @@ class ClientSettingsTest {
         val reset = org.withoutOwnSettings()
         assertEquals(false, reset.hasOwnSettings)
         assertEquals(7, reset.exitNodeResourceId)
-        assertEquals(listOf(MatchDomain("*.internal")), reset.matchDomains)
+        assertNull(reset.matchDomains)
         assertTrue(OrgConfig(mtu = 1300).withoutOwnSettings().isEmpty)
+    }
+
+    @Test
+    fun anEmptyOrgListMatchesEverythingOverTheGlobalOne() {
+        val withGlobal = global.copy(matchDomains = listOf(MatchDomain("*.corp.internal")))
+        val org = OrgConfig(matchDomains = emptyList())
+        assertEquals(emptyList<MatchDomain>(), effectiveConfig(withGlobal, org, null).matchDomains)
+
+        // It survives pangolin.json, unlike a list that was never set.
+        val json = Json { ignoreUnknownKeys = true }
+        val text = json.encodeToString(PangolinFile.serializer(), PangolinFile(mapOf("a" to org)))
+        assertEquals(emptyList<MatchDomain>(), json.decodeFromString<PangolinFile>(text).orgs["a"]?.matchDomains)
+        assertNull(json.decodeFromString<PangolinFile>("""{"orgs":{"a":{"mtu":1300}}}""").orgs["a"]?.matchDomains)
     }
 }

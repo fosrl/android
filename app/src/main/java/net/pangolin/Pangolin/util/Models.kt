@@ -25,9 +25,8 @@ data class Config(
     val persistentVpnNotification: Boolean = false,
     val exitNodeTakesPrecedence: Boolean? = null,
     // FQDN wildcard patterns the DNS proxy resolves; other names go to the system's DNS. Empty
-    // matches everything. An entry can name its own DNS servers (see [MatchDomain]). No Settings
-    // screen sets it: it comes from the server or the org's section of pangolin.json, as on the
-    // other clients.
+    // matches everything. An entry can name its own DNS servers (see [MatchDomain]). Set on the
+    // Connection screen, or by the server or the org's section of pangolin.json.
     val matchDomains: List<MatchDomain>? = null,
     // Package names of apps whose traffic bypasses the VPN (in-app exclusion list)
     val excludedApplications: Set<String> = emptySet()
@@ -54,18 +53,16 @@ data class OrgConfig(
 
     /**
      * Whether the org has its own values for the settings the user switches between the ones for
-     * all organizations and the org's own. Its exit node and match domains don't count: they
-     * aren't part of those settings.
+     * all organizations and the org's own. Its exit node and match domains don't count. Match
+     * domains are copied and removed with those settings, but a list of its own (for example one
+     * written into pangolin.json by hand) doesn't give the org its own settings.
      */
     val hasOwnSettings: Boolean
         get() = dnsOverrideEnabled != null || dnsTunnelEnabled != null || primaryDNSServer != null ||
             secondaryDNSServer != null || mtu != null || exitNodeTakesPrecedence != null
 
-    /** This org's section without its own settings, keeping its exit node and match domains. */
-    fun withoutOwnSettings(): OrgConfig = OrgConfig(
-        exitNodeResourceId = exitNodeResourceId,
-        matchDomains = matchDomains
-    )
+    /** This org's section without its own settings or match domains, keeping its exit node. */
+    fun withoutOwnSettings(): OrgConfig = OrgConfig(exitNodeResourceId = exitNodeResourceId)
 }
 
 /**

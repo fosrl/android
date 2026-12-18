@@ -24,6 +24,13 @@
             android:key="secondaryDNSServer"
             android:title="Secondary Upstream DNS Server"
             app:iconSpaceReserved="false" />
+        <!-- Opens its own screen; the list is saved by ConfigManager.setMatchDomains. -->
+        <Preference
+            android:key="matchDomains"
+            android:title="Match and Route Names"
+            android:persistent="false"
+            app:fragment="net.pangolin.Pangolin.SettingsActivity$MatchDomainsFragment"
+            app:iconSpaceReserved="false" />
         <EditTextPreference
             android:defaultValue="1280"
             android:key="mtu"

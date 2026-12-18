@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -38,7 +39,18 @@ import net.pangolin.Pangolin.util.ConfigManager
 import net.pangolin.Pangolin.util.DnsServerAddress
 import net.pangolin.Pangolin.util.ScopedPreferenceDataStore
 import net.pangolin.Pangolin.util.ExcludedApplications
+import net.pangolin.Pangolin.util.MATCH_DOMAINS_DESCRIPTION
+import net.pangolin.Pangolin.util.MATCH_DOMAINS_ROUTING_NOTES
+import net.pangolin.Pangolin.util.MATCH_DOMAINS_ROUTING_TITLE
+import net.pangolin.Pangolin.util.MATCH_DOMAINS_SETTING_DESCRIPTION
+import net.pangolin.Pangolin.util.MatchDomain
+import net.pangolin.Pangolin.util.MatchDomainInput
 import net.pangolin.Pangolin.util.TunnelManager
+import net.pangolin.Pangolin.util.matchDomainDetail
+import net.pangolin.Pangolin.util.matchDomainServers
+import net.pangolin.Pangolin.util.matchDomainsSummary
+import net.pangolin.Pangolin.util.matchDomainTunnel
+import net.pangolin.Pangolin.util.parseMatchDomainInput
 
 /**
  * Settings: a list of General (app-wide) and Connection (can differ per org), each opening its
@@ -333,6 +345,8 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
                     it.text = scopedStore.getString(key, it.text)
                 }
             }
+            findPreference<Preference>(ScopedPreferenceDataStore.KEY_MATCH_DOMAINS)?.summary =
+                "${matchDomainsSummary(configManager.activeEffectiveConfig().matchDomains.orEmpty())}\n\n$MATCH_DOMAINS_SETTING_DESCRIPTION"
             updatePreferencesEnabled()
             updateDnsSettings()
             scopedStore.suppressWrites = false
@@ -372,14 +386,18 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
 
         /**
          * How many of the shown settings the org's server manages. The two upstream DNS servers
-         * count as one, and only while they're shown (DNS override is on).
+         * count as one. They and the match domains only count while they're shown (DNS override
+         * is on).
          */
         private fun managedCount(): Int {
             val dnsServersShown = findPreference<SwitchPreferenceCompat>(ScopedPreferenceDataStore.KEY_OVERRIDE_DNS)
                 ?.isChecked ?: true
             return scopedStore.managedKeys()
                 .map { if (it == ScopedPreferenceDataStore.KEY_SECONDARY_DNS) ScopedPreferenceDataStore.KEY_PRIMARY_DNS else it }
-                .filter { dnsServersShown || it != ScopedPreferenceDataStore.KEY_PRIMARY_DNS }
+                .filter {
+                    dnsServersShown ||
+                        (it != ScopedPreferenceDataStore.KEY_PRIMARY_DNS && it != ScopedPreferenceDataStore.KEY_MATCH_DOMAINS)
+                }
                 .toSet()
                 .size
         }
@@ -387,7 +405,9 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
         /** Puts a lock after the names of the settings the org's administrator manages. */
         private fun showManagedLocks() {
             val managed = scopedStore.managedKeys()
-            for (key in ScopedPreferenceDataStore.BOOLEAN_KEYS + ScopedPreferenceDataStore.STRING_KEYS) {
+            val keys = ScopedPreferenceDataStore.BOOLEAN_KEYS + ScopedPreferenceDataStore.STRING_KEYS +
+                ScopedPreferenceDataStore.KEY_MATCH_DOMAINS
+            for (key in keys) {
                 val preference = findPreference<Preference>(key) ?: continue
                 val base = baseTitles.getOrPut(key) { preference.title ?: "" }
                 preference.title = if (key in managed) lockedTitle(base) else base
@@ -465,6 +485,8 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
             // Show/hide DNS input boxes based on DNS override setting
             primaryDns?.isVisible = isDnsOverrideEnabled
             secondaryDns?.isVisible = isDnsOverrideEnabled
+            // Match domains only apply while Pangolin resolves names.
+            findPreference<Preference>(ScopedPreferenceDataStore.KEY_MATCH_DOMAINS)?.isVisible = isDnsOverrideEnabled
         }
 
         private fun updateLockInfo() {
@@ -626,6 +648,241 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
             } else {
                 super.onDisplayPreferenceDialog(preference)
             }
+        }
+    }
+
+    /**
+     * The match domains (Match and Route Names): the names the DNS proxy resolves, each with
+     * optional DNS servers of its own and whether to reach them through the tunnel. Other names go
+     * to the system's DNS servers. Opened from the Match and Route Names row on
+     * [ConnectionSettingsFragment]; each change is saved as it's made, to the same place as the
+     * other connection settings.
+     */
+    class MatchDomainsFragment : PreferenceFragmentCompat() {
+        private companion object {
+            const val KEY_ENTRIES = "match_domain_entries"
+            const val KEY_ADD = "match_domain_add"
+            const val KEY_ABOUT = "match_domains_about"
+            const val KEY_ROUTING = "match_domains_routing"
+        }
+
+        private val configManager by lazy { ConfigManager.getInstance(requireContext()) }
+
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
+            showEntries()
+        }
+
+        override fun onResume() {
+            super.onResume()
+            showEntries()
+        }
+
+        private fun entries(): List<MatchDomain> =
+            configManager.activeEffectiveConfig().matchDomains.orEmpty()
+
+        private fun showEntries() {
+            val screen = preferenceScreen ?: return
+            val context = requireContext()
+            screen.removeAll()
+
+            val list = PreferenceCategory(context).apply {
+                key = KEY_ENTRIES
+                layoutResource = R.layout.preference_category_material_card
+                isIconSpaceReserved = false
+            }
+            screen.addPreference(list)
+            val entries = entries()
+            if (entries.isEmpty()) {
+                list.addPreference(Preference(context).apply {
+                    title = "All names"
+                    summary = "Pangolin looks up every name."
+                    isSelectable = false
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                })
+            }
+            entries.forEachIndexed { index, entry ->
+                list.addPreference(Preference(context).apply {
+                    title = entry.domain
+                    summary = matchDomainDetail(entry)
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    setOnPreferenceClickListener {
+                        editEntry(index)
+                        true
+                    }
+                })
+            }
+            list.addPreference(Preference(context).apply {
+                key = KEY_ADD
+                title = "Add Name"
+                layoutResource = R.layout.preference_button
+                isPersistent = false
+                isIconSpaceReserved = false
+                setOnPreferenceClickListener {
+                    editEntry(null)
+                    true
+                }
+            })
+
+            val about = PreferenceCategory(context).apply {
+                layoutResource = R.layout.preference_category_material_card
+                isIconSpaceReserved = false
+            }
+            screen.addPreference(about)
+            about.addPreference(Preference(context).apply {
+                key = KEY_ABOUT
+                summary = MATCH_DOMAINS_DESCRIPTION
+                isSelectable = false
+                isPersistent = false
+                isIconSpaceReserved = false
+            })
+            about.addPreference(Preference(context).apply {
+                key = KEY_ROUTING
+                title = MATCH_DOMAINS_ROUTING_TITLE
+                summary = MATCH_DOMAINS_ROUTING_NOTES.joinToString("\n\n") { "• $it" }
+                isSelectable = false
+                isPersistent = false
+                isIconSpaceReserved = false
+            })
+        }
+
+        /** Whether the list can't be changed now: the tunnel is up, or the org's server sets it. */
+        private fun locked(): Boolean {
+            val state = TunnelManager.getInstance()?.tunnelState?.value
+            if (state != null && (state.isServiceRunning || state.isConnecting)) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Settings Locked")
+                    .setMessage("Settings cannot be changed while the tunnel is active. Please disconnect first.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return true
+            }
+            if (!configManager.activeOrg.value?.serverSettings?.managedMatchDomains.isNullOrEmpty()) {
+                val name = configManager.activeOrg.value?.name ?: "your organization"
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Managed by your administrator in $name")
+                    .setMessage("Your administrator set the names Pangolin looks up for your role. To change them, contact your administrator.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return true
+            }
+            return false
+        }
+
+        /** Edits the entry at [index], or adds one when it's null. */
+        private fun editEntry(index: Int?) {
+            if (locked()) return
+            val context = requireContext()
+            val current = index?.let { entries().getOrNull(it) }
+
+            fun field(hint: String) = TextInputLayout(context).apply {
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                this.hint = hint
+            }
+            val domainLayout = field("Name").apply { placeholderText = "*.corp.internal" }
+            val domainText = TextInputEditText(domainLayout.context).apply {
+                setText(current?.domain.orEmpty())
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_URI or
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            domainLayout.addView(domainText)
+
+            val serversLayout = field("DNS servers (optional)").apply {
+                helperText = "Separate servers with commas, like 10.0.0.53, 10.0.0.54. Leave empty to use " +
+                    "the Primary and Secondary Upstream DNS Servers."
+            }
+            val serversText = TextInputEditText(serversLayout.context).apply {
+                setText(current?.servers.orEmpty().joinToString(", "))
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            serversLayout.addView(serversText)
+
+            // Only applies to the entry's own servers, so it's off and can't be checked without
+            // them. Unchecking it for that keeps what the user chose, should servers come back.
+            var sendOverTunnel = current?.tunnel == true
+            val overTunnel = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                text = "Send Over Tunnel"
+            }
+            fun updateOverTunnel() {
+                val hasServers = matchDomainServers(serversText.text?.toString().orEmpty()).isNotEmpty()
+                overTunnel.isEnabled = hasServers
+                overTunnel.isChecked = sendOverTunnel && hasServers
+            }
+            updateOverTunnel()
+            overTunnel.setOnCheckedChangeListener { button, checked ->
+                if (button.isEnabled) sendOverTunnel = checked
+            }
+            serversText.doAfterTextChanged { updateOverTunnel() }
+
+            val gap = resources.getDimensionPixelSize(R.dimen.dialog_padding_vertical)
+            val content = android.widget.LinearLayout(context).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(
+                    resources.getDimensionPixelSize(R.dimen.dialog_padding_horizontal),
+                    gap,
+                    resources.getDimensionPixelSize(R.dimen.dialog_padding_horizontal),
+                    0
+                )
+                addView(domainLayout)
+                addView(serversLayout, android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = gap })
+                addView(overTunnel, android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = gap })
+            }
+            val scroll = android.widget.ScrollView(context).apply { addView(content) }
+
+            val builder = MaterialAlertDialogBuilder(context)
+                .setTitle(if (current == null) "Add Name" else "Edit Name")
+                .setView(scroll)
+                .setPositiveButton("Save", null) // overridden below to keep the dialog open on invalid input
+                .setNegativeButton("Cancel", null)
+            if (index != null) {
+                builder.setNeutralButton("Delete") { _, _ ->
+                    save(entries().filterIndexed { i, _ -> i != index })
+                }
+            }
+            val dialog = builder.create()
+            dialog.setOnShowListener {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    domainLayout.error = null
+                    serversLayout.error = null
+                    when (val input = parseMatchDomainInput(
+                        domainText.text?.toString().orEmpty(),
+                        serversText.text?.toString().orEmpty(),
+                        matchDomainTunnel(
+                            overTunnel.isChecked,
+                            matchDomainServers(serversText.text?.toString().orEmpty()).isNotEmpty(),
+                            current?.tunnel
+                        )
+                    )) {
+                        is MatchDomainInput.Invalid -> when (input.field) {
+                            MatchDomainInput.Field.DOMAIN -> domainLayout.error = input.message
+                            MatchDomainInput.Field.SERVERS -> serversLayout.error = input.message
+                        }
+                        is MatchDomainInput.Valid -> {
+                            val list = entries().toMutableList()
+                            if (index != null && index < list.size) list[index] = input.entry else list.add(input.entry)
+                            if (save(list)) dialog.dismiss()
+                        }
+                    }
+                }
+            }
+            dialog.show()
+        }
+
+        private fun save(entries: List<MatchDomain>): Boolean {
+            val saved = configManager.setMatchDomains(entries)
+            if (!saved) {
+                Toast.makeText(requireContext(), "Failed to save settings. Please try again.", Toast.LENGTH_LONG).show()
+            }
+            showEntries()
+            return saved
         }
     }
 }

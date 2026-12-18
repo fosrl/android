@@ -31,7 +31,7 @@ class ConfigManager private constructor(private val context: Context) {
 
     private val preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "overrideDns", "tunnelDns", "primaryDNSServer", "secondaryDNSServer", "mtu", "persistentVpnNotification", "exitNodeTakesPrecedence", ExcludedApplications.PREF_KEY -> {
+            "overrideDns", "tunnelDns", "primaryDNSServer", "secondaryDNSServer", "mtu", "persistentVpnNotification", "exitNodeTakesPrecedence", KEY_MATCH_DOMAINS, ExcludedApplications.PREF_KEY -> {
                 Log.d(tag, "Preference changed: $key, reloading config")
                 _config.value = loadConfig()
             }
@@ -54,6 +54,7 @@ class ConfigManager private constructor(private val context: Context) {
                 mtu = prefs.getString("mtu", null)?.toIntOrNull(),
                 persistentVpnNotification = prefs.getBoolean("persistentVpnNotification", false),
                 exitNodeTakesPrecedence = prefs.getBoolean("exitNodeTakesPrecedence", false),
+                matchDomains = loadGlobalMatchDomains(),
                 // getStringSet returns SharedPreferences' internal cached instance; copy it so Config never shares (or mutates) it
                 excludedApplications = prefs.getStringSet(ExcludedApplications.PREF_KEY, null)?.toSet() ?: emptySet()
             )
@@ -73,6 +74,7 @@ class ConfigManager private constructor(private val context: Context) {
                 putBoolean("persistentVpnNotification", config.persistentVpnNotification)
                 putBoolean("exitNodeTakesPrecedence", config.exitNodeTakesPrecedence ?: false)
                 putStringSet(ExcludedApplications.PREF_KEY, config.excludedApplications)
+                putGlobalMatchDomains(this, config.matchDomains)
                 if (config.mtu != null) putString("mtu", config.mtu.toString()) else remove("mtu")
                 apply()
             }
@@ -105,6 +107,48 @@ class ConfigManager private constructor(private val context: Context) {
 
     fun putGlobalString(key: String, value: String?) {
         prefs.edit().putString(key, value).apply()
+    }
+
+    /** The global match domains, stored as JSON; null if none are set. */
+    private fun loadGlobalMatchDomains(): List<MatchDomain>? {
+        val text = prefs.getString(KEY_MATCH_DOMAINS, null) ?: return null
+        return try {
+            json.decodeFromString<List<MatchDomain>>(text).ifEmpty { null }
+        } catch (e: Exception) {
+            Log.e(tag, "Error loading match domains: ${e.message}", e)
+            null
+        }
+    }
+
+    private fun putGlobalMatchDomains(editor: SharedPreferences.Editor, domains: List<MatchDomain>?) {
+        if (domains.isNullOrEmpty()) {
+            editor.remove(KEY_MATCH_DOMAINS)
+        } else {
+            editor.putString(KEY_MATCH_DOMAINS, json.encodeToString(domains))
+        }
+    }
+
+    /**
+     * Saves the match domains edited in Settings. Like the other connection settings, they go to
+     * the active org's own settings once it has them. They also go to the org when it already has
+     * a list of its own (for example one written into pangolin.json by hand), since that's the
+     * list it uses.
+     */
+    fun setMatchDomains(domains: List<MatchDomain>): Boolean {
+        val org = _activeOrg.value
+        if (org != null && (isOrgMode || orgConfig(org.id)?.matchDomains != null)) {
+            // An org keeps an empty list so it can match every domain when the global list has
+            // entries.
+            return updateActiveOrgConfig { it.copy(matchDomains = domains) }
+        }
+        return try {
+            prefs.edit().also { putGlobalMatchDomains(it, domains) }.apply()
+            _config.value = _config.value.copy(matchDomains = domains.ifEmpty { null })
+            true
+        } catch (e: Exception) {
+            Log.e(tag, "Error saving match domains: ${e.message}", e)
+            false
+        }
     }
 
     fun setActiveOrg(org: ActiveOrg?) {
@@ -164,13 +208,16 @@ class ConfigManager private constructor(private val context: Context) {
             secondaryDNSServer = org.secondaryDNSServer ?: prefs.getString("secondaryDNSServer", null).orEmpty(),
             mtu = org.mtu ?: prefs.getString("mtu", null)?.toIntOrNull() ?: DEFAULT_MTU,
             exitNodeTakesPrecedence = org.exitNodeTakesPrecedence
-                ?: prefs.getBoolean("exitNodeTakesPrecedence", false)
+                ?: prefs.getBoolean("exitNodeTakesPrecedence", false),
+            // An empty list of its own still matches every domain if the global list changes.
+            matchDomains = org.matchDomains ?: loadGlobalMatchDomains() ?: emptyList()
         )
     }
 
     /**
      * Removes the active org's own settings so it uses the ones for all organizations again. Its
-     * exit node and match domains aren't part of them, so they're kept.
+     * match domains go too, since they're edited with them. Its exit node isn't part of them, so
+     * it's kept.
      */
     fun resetActiveOrgConfig(): Boolean = updateActiveOrgConfig { it.withoutOwnSettings() }
 
@@ -212,6 +259,9 @@ class ConfigManager private constructor(private val context: Context) {
     companion object {
         /** The MTU when none is set, as in connection_settings.xml and the tunnel. */
         const val DEFAULT_MTU = 1280
+
+        /** The SharedPreferences key holding the global match domains as JSON. */
+        const val KEY_MATCH_DOMAINS = "matchDomains"
 
         @Volatile
         private var instance: ConfigManager? = null
