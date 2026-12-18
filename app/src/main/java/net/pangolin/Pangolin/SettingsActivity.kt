@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import net.pangolin.Pangolin.databinding.SettingsActivityBinding
+import net.pangolin.Pangolin.ui.FullSummaryPreference
 import net.pangolin.Pangolin.util.ConfigManager
 import net.pangolin.Pangolin.util.DnsServerAddress
 import net.pangolin.Pangolin.util.ScopedPreferenceDataStore
@@ -731,14 +732,14 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
                 isIconSpaceReserved = false
             }
             screen.addPreference(about)
-            about.addPreference(Preference(context).apply {
+            about.addPreference(FullSummaryPreference(context).apply {
                 key = KEY_ABOUT
                 summary = MATCH_DOMAINS_DESCRIPTION
                 isSelectable = false
                 isPersistent = false
                 isIconSpaceReserved = false
             })
-            about.addPreference(Preference(context).apply {
+            about.addPreference(FullSummaryPreference(context).apply {
                 key = KEY_ROUTING
                 title = MATCH_DOMAINS_ROUTING_TITLE
                 summary = MATCH_DOMAINS_ROUTING_NOTES.joinToString("\n\n") { "• $it" }

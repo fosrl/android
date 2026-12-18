@@ -25,7 +25,7 @@
             android:title="Secondary Upstream DNS Server"
             app:iconSpaceReserved="false" />
         <!-- Opens its own screen; the list is saved by ConfigManager.setMatchDomains. -->
-        <Preference
+        <net.pangolin.Pangolin.ui.FullSummaryPreference
             android:key="matchDomains"
             android:title="Match and Route Names"
             android:persistent="false"
