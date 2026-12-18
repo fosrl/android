@@ -781,7 +781,7 @@ class SettingsActivity : BaseNavigationActivity(), PreferenceFragmentCompat.OnPr
                 boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
                 this.hint = hint
             }
-            val domainLayout = field("Name").apply { placeholderText = "*.corp.internal" }
+            val domainLayout = field("Name")
             val domainText = TextInputEditText(domainLayout.context).apply {
                 setText(current?.domain.orEmpty())
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
