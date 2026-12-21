@@ -407,8 +407,8 @@ public class NetworkSettingsPoller {
                 try {
                     String destinationAddress = route.getDestinationAddress();
                     if (destinationAddress != null) {
-                        int prefixLength = route.getNetworkPrefixLength() > 0 ? route.getNetworkPrefixLength() : 128;
-                        if (route.isDefault() || prefixLength == 0) {
+                        int prefixLength = ipv6PrefixLength(route);
+                        if (prefixLength == 0) {
                             sawDefaultRoute = true;
                         }
                         builder.addRoute(destinationAddress, prefixLength);
@@ -416,6 +416,31 @@ public class NetworkSettingsPoller {
                     }
                 } catch (Exception e) {
                     Log.e(TAG, "Failed to add IPv6 route", e);
+                }
+            }
+        }
+
+        // Add IPv6 excluded routes: the IPv6 endpoints kept out of the ::/0
+        // route a gateway site adds when the tunnel has an IPv6 address. Same
+        // API 33+ limitation as the IPv4 ones above.
+        List<IPv6Route> ipv6ExcludedRoutes = settings.getIpv6ExcludedRoutes();
+        if (ipv6ExcludedRoutes != null) {
+            for (IPv6Route route : ipv6ExcludedRoutes) {
+                String destinationAddress = route.getDestinationAddress();
+                if (destinationAddress == null) {
+                    continue;
+                }
+                int prefixLength = ipv6PrefixLength(route);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    try {
+                        builder.excludeRoute(new IpPrefix(InetAddress.getByName(destinationAddress), prefixLength));
+                        Log.d(TAG, "Excluded IPv6 route: " + destinationAddress + "/" + prefixLength);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed to exclude route " + destinationAddress + "/" + prefixLength, e);
+                    }
+                } else {
+                    Log.w(TAG, "Cannot exclude route " + destinationAddress
+                        + " on Android < 13 (API 33); gateway site connectivity may be affected");
                 }
             }
         }
@@ -452,5 +477,19 @@ public class NetworkSettingsPoller {
             Log.e(TAG, "Invalid subnet mask: " + subnetMask, e);
             return 32;
         }
+    }
+
+    /**
+     * The prefix length of an IPv6 route from the Go side. A default route
+     * (::/0) arrives with is_default set and no network_prefix_length, so it
+     * must not be read as a host route; any other route without a length is
+     * a single address.
+     */
+    private static int ipv6PrefixLength(IPv6Route route) {
+        if (route.isDefault()) {
+            return 0;
+        }
+        int prefixLength = route.getNetworkPrefixLength();
+        return prefixLength > 0 ? prefixLength : 128;
     }
 }
