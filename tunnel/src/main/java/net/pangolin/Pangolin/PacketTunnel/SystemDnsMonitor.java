@@ -52,6 +52,10 @@ public class SystemDnsMonitor {
     // API 31+: the network Android itself ranks best for the request. Guarded by lock.
     @Nullable private Network bestNetwork;
     @Nullable private List<String> lastReported;
+    // The underlying network last evaluated, to tell a switch to a different network (such
+    // as Wi-Fi to mobile data) from a change on the same one. Guarded by lock.
+    @Nullable private Network lastNetwork;
+    @Nullable private volatile Runnable networkChangeListener;
     @Nullable private volatile String strictPrivateDnsServerName;
 
     @Nullable private SystemDnsCallback callback;
@@ -80,6 +84,15 @@ public class SystemDnsMonitor {
      */
     public void setCallback(@Nullable SystemDnsCallback callback) {
         this.callback = callback;
+    }
+
+    /**
+     * Set a listener run when the underlying network is replaced by a different one, such as
+     * Wi-Fi by mobile data. Not run for the first network seen after start(). Runs on the
+     * monitor's callback thread, after any DNS change for the new network was reported.
+     */
+    public void setNetworkChangeListener(@Nullable Runnable listener) {
+        this.networkChangeListener = listener;
     }
 
     /**
@@ -132,6 +145,7 @@ public class SystemDnsMonitor {
             linkProperties.clear();
             bestNetwork = null;
             lastReported = null;
+            lastNetwork = null;
         }
 
         NetworkRequest request = new NetworkRequest.Builder()
@@ -222,12 +236,15 @@ public class SystemDnsMonitor {
             linkProperties.clear();
             bestNetwork = null;
             lastReported = null;
+            lastNetwork = null;
         }
         Log.d(TAG, "Stopped system DNS monitoring");
     }
 
     private void reevaluate() {
         final List<String> servers;
+        final boolean shouldReport;
+        final boolean networkChanged;
         synchronized (lock) {
             Network selected = selectNetwork();
             if (selected == null) {
@@ -237,14 +254,25 @@ public class SystemDnsMonitor {
             if (lp == null) {
                 return;
             }
+            networkChanged = lastNetwork != null && !lastNetwork.equals(selected);
+            lastNetwork = selected;
             updatePrivateDnsState(lp);
             servers = formatDnsServers(lp);
-            if (servers.isEmpty() || servers.equals(lastReported)) {
-                return;
+            // Even with nothing new to report, a network change must still reach the
+            // listener below (the new network can have the same servers as the old one).
+            shouldReport = !servers.isEmpty() && !servers.equals(lastReported);
+            if (shouldReport) {
+                lastReported = servers;
             }
-            lastReported = servers;
         }
-        report(servers);
+        if (shouldReport) {
+            report(servers);
+        }
+        Runnable listener = networkChangeListener;
+        if (networkChanged && listener != null) {
+            Log.i(TAG, "Underlying network changed");
+            listener.run();
+        }
     }
 
     /**
