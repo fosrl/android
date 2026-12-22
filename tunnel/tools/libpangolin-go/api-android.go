@@ -392,5 +392,23 @@ func setSystemDNS(serversJSON *C.char) *C.char {
 	return C.CString("System DNS updated")
 }
 
+// networkChanged tells olm that Android replaced the underlying network (for
+// example Wi-Fi by mobile data). olm then rebinds its UDP socket and hole
+// punches right away, so the server and sites learn the new public endpoint
+// without waiting for WireGuard handshakes and hole punches to time out.
+//
+//export networkChanged
+func networkChanged() *C.char {
+	if olmInstance == nil {
+		return C.CString("Error: OLM instance not initialized")
+	}
+	appLogger.Info("Underlying network changed, rebinding socket")
+	if err := olmInstance.RebindSocket(); err != nil {
+		appLogger.Error("Rebind after network change failed: %v", err)
+		return C.CString(fmt.Sprintf("Error: %v", err))
+	}
+	return C.CString("Socket rebound")
+}
+
 // We need an entry point; it's ok for this to be empty
 func main() {}

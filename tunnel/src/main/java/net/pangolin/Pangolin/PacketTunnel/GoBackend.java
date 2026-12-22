@@ -111,6 +111,21 @@ public final class GoBackend implements Backend {
 
     private static native String setSystemDNS(String serversJSON);
 
+    private static native String networkChanged();
+
+    /**
+     * Tells olm the underlying network was replaced (e.g. Wi-Fi by mobile data), so it
+     * rebinds its UDP socket and hole punches right away instead of waiting for WireGuard
+     * handshakes and hole punches to time out on the old path.
+     */
+    private static void notifyNetworkChanged() {
+        try {
+            Log.i(TAG, "networkChanged result: " + networkChanged());
+        } catch (Exception | UnsatisfiedLinkError e) {
+            Log.e(TAG, "Failed to notify olm of network change", e);
+        }
+    }
+
     /**
      * Set the power mode of the OLM tunnel.
      * This is a static method that can be called from anywhere.
@@ -286,6 +301,7 @@ public final class GoBackend implements Backend {
     public void startSystemDnsMonitoring() {
         SystemDnsMonitor monitor = getSystemDnsMonitor();
         monitor.setCallback(this::pushSystemDnsServers);
+        monitor.setNetworkChangeListener(GoBackend::notifyNetworkChanged);
         monitor.start();
 
         // Push a synchronous best-effort read immediately (this runs before the VPN
