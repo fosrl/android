@@ -40,8 +40,9 @@ public class TunnelConfig {
     // routes are unaffected. Matches olm's TunnelConfig.DisableRoutesAndAliasesOnExitNode.
     private final boolean exitNodeTakesPrecedence;
     // FQDN wildcard patterns (* and ?) the DNS proxy resolves itself; other names go to the
-    // system's DNS. Empty matches every name. Matches olm's TunnelConfig.MatchDomains.
-    private final List<String> matchDomains;
+    // system's DNS. Empty matches every name. An entry can name its own DNS servers.
+    // Matches olm's TunnelConfig.MatchDomains.
+    private final List<MatchDomain> matchDomains;
     private final Map<String, Object> fingerprint;
     private final Map<String, Object> postures;
     // The exit node (gateway site resource) to establish as the tunnel comes up; 0 / empty for none.
@@ -109,8 +110,8 @@ public class TunnelConfig {
         json.put("exitNodeTakesPrecedence", exitNodeTakesPrecedence);
 
         JSONArray matchDomainsArray = new JSONArray();
-        for (String pattern : matchDomains) {
-            matchDomainsArray.put(pattern);
+        for (MatchDomain entry : matchDomains) {
+            matchDomainsArray.put(entry.toJson());
         }
         json.put("matchDomains", matchDomainsArray);
 
@@ -187,7 +188,7 @@ public class TunnelConfig {
         return exitNodeTakesPrecedence;
     }
 
-    public List<String> getMatchDomains() {
+    public List<MatchDomain> getMatchDomains() {
         return matchDomains;
     }
 
@@ -246,7 +247,7 @@ public class TunnelConfig {
         private boolean overrideDNS = false;
         private boolean tunnelDNS = false;
         private boolean exitNodeTakesPrecedence = false;
-        private List<String> matchDomains = new ArrayList<>();
+        private List<MatchDomain> matchDomains = new ArrayList<>();
         private Map<String, Object> fingerprint = new HashMap<>();
         private Map<String, Object> postures = new HashMap<>();
         private int gatewaySiteResourceId = 0;
@@ -328,7 +329,7 @@ public class TunnelConfig {
             return this;
         }
 
-        public Builder setMatchDomains(List<String> matchDomains) {
+        public Builder setMatchDomains(List<MatchDomain> matchDomains) {
             this.matchDomains = matchDomains != null ? matchDomains : new ArrayList<>();
             return this;
         }

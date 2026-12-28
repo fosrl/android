@@ -18,6 +18,37 @@ object DnsServerAddress {
     fun toHostPort(address: String, port: Int = 53): String =
         if (address.contains(':')) "[$address]:$port" else "$address:$port"
 
+    /**
+     * Checks a DNS server given as an IP address with an optional port, as olm accepts it in
+     * a match domain: "10.0.0.53", "10.0.0.53:5353", "fd00::1" or "[fd00::1]:53". Returns
+     * whether the address is IPv4, or null if [server] isn't such a server.
+     */
+    fun serverIsIPv4(server: String): Boolean? {
+        val value = server.trim()
+        if (value.startsWith("[")) {
+            val close = value.indexOf(']')
+            if (close < 0) return null
+            val host = value.substring(1, close)
+            val rest = value.substring(close + 1)
+            if (rest.isNotEmpty() && !(rest.startsWith(":") && isPort(rest.substring(1)))) return null
+            return addressIsIPv4(host)
+        }
+        addressIsIPv4(value)?.let { return it }
+        // An IPv4 address and a port. An IPv6 address with a port needs brackets.
+        val parts = value.split(':')
+        if (parts.size != 2 || !isPort(parts[1]) || !isIPv4(parts[0])) return null
+        return true
+    }
+
+    private fun addressIsIPv4(address: String): Boolean? = when {
+        isIPv4(address) -> true
+        isIPv6(address) -> false
+        else -> null
+    }
+
+    private fun isPort(text: String): Boolean =
+        text.isNotEmpty() && text.length <= 5 && text.all { it in '0'..'9' } && text.toInt() in 1..65535
+
     private fun isIPv4(address: String): Boolean {
         val parts = address.split('.')
         if (parts.size != 4) return false

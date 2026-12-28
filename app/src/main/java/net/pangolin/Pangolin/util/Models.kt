@@ -1,7 +1,17 @@
 package net.pangolin.Pangolin.util
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 // MARK: - Configuration
 
@@ -15,9 +25,9 @@ data class Config(
     val persistentVpnNotification: Boolean = false,
     val exitNodeTakesPrecedence: Boolean? = null,
     // FQDN wildcard patterns the DNS proxy resolves; other names go to the system's DNS. Empty
-    // matches everything. No Settings screen sets it: it comes from the server or the org's
-    // section of pangolin.json, as on the other clients.
-    val matchDomains: List<String>? = null,
+    // matches everything. An entry can name its own DNS servers (see [MatchDomain]). Set on the
+    // Connection screen, or by the server or the org's section of pangolin.json.
+    val matchDomains: List<MatchDomain>? = null,
     // Package names of apps whose traffic bypasses the VPN (in-app exclusion list)
     val excludedApplications: Set<String> = emptySet()
 )
@@ -36,25 +46,80 @@ data class OrgConfig(
     val mtu: Int? = null,
     val exitNodeTakesPrecedence: Boolean? = null,
     val exitNodeResourceId: Int? = null,
-    val matchDomains: List<String>? = null
+    val matchDomains: List<MatchDomain>? = null
 ) {
     val isEmpty: Boolean
         get() = this == OrgConfig()
 
     /**
      * Whether the org has its own values for the settings the user switches between the ones for
-     * all organizations and the org's own. Its exit node and match domains don't count: they
-     * aren't part of those settings.
+     * all organizations and the org's own. Its exit node and match domains don't count. Match
+     * domains are copied and removed with those settings, but a list of its own (for example one
+     * written into pangolin.json by hand) doesn't give the org its own settings.
      */
     val hasOwnSettings: Boolean
         get() = dnsOverrideEnabled != null || dnsTunnelEnabled != null || primaryDNSServer != null ||
             secondaryDNSServer != null || mtu != null || exitNodeTakesPrecedence != null
 
-    /** This org's section without its own settings, keeping its exit node and match domains. */
-    fun withoutOwnSettings(): OrgConfig = OrgConfig(
-        exitNodeResourceId = exitNodeResourceId,
-        matchDomains = matchDomains
-    )
+    /** This org's section without its own settings or match domains, keeping its exit node. */
+    fun withoutOwnSettings(): OrgConfig = OrgConfig(exitNodeResourceId = exitNodeResourceId)
+}
+
+/**
+ * One entry of the match domains list. In JSON it is either a bare pattern ("*.corp.internal") or
+ * an object that also names the DNS servers for the pattern and whether to reach them through the
+ * tunnel. An entry without servers uses the upstream DNS servers and the tunnel DNS setting.
+ * Matches olm's dns.MatchDomain.
+ */
+@Serializable(with = MatchDomainSerializer::class)
+data class MatchDomain(
+    val domain: String,
+    val servers: List<String>? = null,
+    val tunnel: Boolean? = null
+) {
+    /** Whether the entry is only a pattern, so it can be written as a bare string. */
+    val isPlain: Boolean
+        get() = servers.isNullOrEmpty() && tunnel == null
+}
+
+@Serializable
+private data class MatchDomainObject(
+    val domain: String,
+    val servers: List<String>? = null,
+    val tunnel: Boolean? = null
+)
+
+object MatchDomainSerializer : KSerializer<MatchDomain> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
+
+    override fun deserialize(decoder: Decoder): MatchDomain {
+        val input = decoder as? JsonDecoder
+            ?: throw SerializationException("MatchDomain can only be read from JSON")
+        return when (val element = input.decodeJsonElement()) {
+            is JsonPrimitive -> {
+                if (!element.isString) throw SerializationException("match domain must be a string or an object")
+                MatchDomain(element.content)
+            }
+            is JsonObject -> {
+                val o = input.json.decodeFromJsonElement(MatchDomainObject.serializer(), element)
+                MatchDomain(o.domain, o.servers, o.tunnel)
+            }
+            else -> throw SerializationException("match domain must be a string or an object")
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: MatchDomain) {
+        val output = encoder as? JsonEncoder
+            ?: throw SerializationException("MatchDomain can only be written as JSON")
+        if (value.isPlain) {
+            output.encodeJsonElement(JsonPrimitive(value.domain))
+        } else {
+            output.encodeSerializableValue(
+                MatchDomainObject.serializer(),
+                MatchDomainObject(value.domain, value.servers?.takeIf { it.isNotEmpty() }, value.tunnel)
+            )
+        }
+    }
 }
 
 /** Global settings live in SharedPreferences, so pangolin.json only holds the org section. */
@@ -74,9 +139,16 @@ data class ClientSettings(
     val exitNodeTakesPrecedence: Boolean? = null,
     val exitNodeSiteResourceId: Int? = null,
     val exitNodeLocked: Boolean? = null,
+    // Plain patterns, sent for clients that only understand strings.
     val matchDomains: List<String>? = null,
+    // The same list with each entry's DNS servers and tunnel choice. Newer servers send it.
+    val matchDomainRoutes: List<MatchDomain>? = null,
     val preferLocalRoutes: Boolean? = null
 ) {
+    /** The match domains the server manages, or null if it manages none. */
+    val managedMatchDomains: List<MatchDomain>?
+        get() = matchDomainRoutes?.takeIf { it.isNotEmpty() } ?: matchDomains?.map { MatchDomain(it) }
+
     /** The exit node the server forces, or null if it forces none. */
     val lockedExitNode: Int?
         get() = if (exitNodeLocked == true) exitNodeSiteResourceId else null
@@ -114,7 +186,7 @@ fun effectiveConfig(global: Config, org: OrgConfig?, server: ClientSettings?): C
         secondaryDNSServer = if (managesDns) server?.secondaryDns.orEmpty() else org?.secondaryDNSServer ?: global.secondaryDNSServer,
         mtu = server?.mtu ?: org?.mtu ?: global.mtu,
         exitNodeTakesPrecedence = server?.exitNodeTakesPrecedence ?: org?.exitNodeTakesPrecedence ?: global.exitNodeTakesPrecedence,
-        matchDomains = server?.matchDomains ?: org?.matchDomains ?: global.matchDomains
+        matchDomains = server?.managedMatchDomains ?: org?.matchDomains ?: global.matchDomains
     )
 }
 

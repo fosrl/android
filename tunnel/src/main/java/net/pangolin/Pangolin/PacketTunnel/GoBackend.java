@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
+import android.system.OsConstants;
 import android.util.Log;
 
 import net.pangolin.Pangolin.PacketTunnel.BackendException.Reason;
@@ -444,6 +445,14 @@ public final class GoBackend implements Backend {
 
         // add a dummy address so we can get the interface up. We will change it later...
         builder.addAddress("169.254.169.254", 32);
+        // With no IPv6 address or route, Android blocks all IPv6 on a VPN, olm's own sockets
+        // included, until the real settings replace this interface. olm registers, resolves
+        // exit nodes (often through the carrier's IPv6-only DNS servers) and hole punches
+        // during that window, so let both families through as the real settings do
+        // (NetworkSettingsPoller.applySettingsToBuilder). The placeholder has no routes, so
+        // nothing is captured either way.
+        builder.allowFamily(OsConstants.AF_INET);
+        builder.allowFamily(OsConstants.AF_INET6);
 
         applyExcludedApplications(builder, config.getExcludedApplications());
 
