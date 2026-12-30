@@ -37,10 +37,10 @@ class AndroidFingerprintCollector(
 
     fun gatherPostureChecks(): Postures {
         return Postures(
-            autoUpdatesEnabled = isAutoUpdateEnabled(context), // it looks like this is opposite of what I toggle for auto system updates in the dev options on the Pixel
+            autoUpdatesEnabled = isAutoUpdateEnabled(context),
             biometricsEnabled = isBiometricsAvailable(), // this is only for if you can use bio in the app - not on the system lock screen
             diskEncrypted = isDiskEncrypted(), // file based encryption is always on for modern Android versions
-            firewallEnabled = false, // No system firewall concept on Android
+            // Android has no system firewall to report.
             tpmAvailable = hasStrongBox() // StrongBox is the closest equivalent to TPM on Android
         )
     }
@@ -60,11 +60,14 @@ class AndroidFingerprintCollector(
         ) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    private fun isDiskEncrypted(): Boolean {
-        val status = context.getSystemService(DevicePolicyManager::class.java)
-            ?.storageEncryptionStatus
-        return status == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE ||
-            status == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER
+    private fun isDiskEncrypted(): Boolean? {
+        val manager = context.getSystemService(DevicePolicyManager::class.java) ?: return null
+        return when (manager.storageEncryptionStatus) {
+            // ACTIVE_DEFAULT_KEY isn't counted: without a screen lock, nothing protects the key.
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE,
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> true
+            else -> false
+        }
     }
 
     private fun hasStrongBox(): Boolean {
@@ -72,25 +75,16 @@ class AndroidFingerprintCollector(
             .hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
     }
 
-    private fun isAutoUpdateEnabled(context: Context): Boolean {
+    /** Null when the device doesn't have any of these settings, which most don't. */
+    private fun isAutoUpdateEnabled(context: Context): Boolean? {
         val resolver = context.contentResolver
+        fun read(key: String): Int? =
+            runCatching { Settings.Global.getInt(resolver, key) }.getOrNull()
 
-        val possibleKeys = listOf(
-            "auto_update_system",
-            "auto_update",
-            "ota_disable_automatic_update"
-        )
-
-        for (key in possibleKeys) {
-            try {
-                val value = Settings.Global.getInt(resolver, key)
-                return value == 1
-            } catch (_: Exception) {
-                // ignore
-            }
-        }
-
-        return false
+        val enabled = read("auto_update_system") ?: read("auto_update")
+        if (enabled != null) return enabled == 1
+        // This one is 1 when automatic updates are turned off.
+        return read("ota_disable_automatic_update")?.let { it != 1 }
     }
 
     private fun getOrCreatePersistentId(): String {

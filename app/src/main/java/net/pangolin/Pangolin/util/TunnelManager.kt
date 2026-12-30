@@ -122,6 +122,19 @@ class TunnelManager private constructor(
     val olmErrorFlow: SharedFlow<OlmError>?
         get() = statusPollingManager?.olmErrorFlow
 
+    private val _failedPostureChecks = MutableStateFlow<List<PostureCheck>>(emptyList())
+
+    /**
+     * The organization's device posture requirements this device failed, until it connects or the
+     * user has seen them. Kept rather than emitted once, so that a device disconnected while the
+     * app was closed shows them when it is next opened.
+     */
+    val failedPostureChecks: StateFlow<List<PostureCheck>> = _failedPostureChecks.asStateFlow()
+
+    fun clearFailedPostureChecks() {
+        _failedPostureChecks.value = emptyList()
+    }
+
     init {
         goBackend = GoBackend(context)
         statusPollingManager = StatusPollingManager(context, socketManager)
@@ -150,6 +163,10 @@ class TunnelManager private constructor(
                     _connectionStatus.value = status
                     updateConnectionStatusFromSocket(status)
                     
+                    if (status.error != null || status.registered == true) {
+                        _failedPostureChecks.value = status.error?.checks.orEmpty()
+                    }
+
                     // Check for session-expired error codes
                     status.error?.let { olmError ->
                         if (isSessionExpiredError(olmError.code)) {
@@ -394,7 +411,7 @@ class TunnelManager private constructor(
             // Start socket polling
             startSocketPolling()
 
-            fingerprintManager.start()
+            fingerprintManager.start(initialPostures)
             return@withLock TunnelStartResult.STARTED
         } catch (e: Exception) {
             Log.e(tag, "Failed to start tunnel", e)

@@ -67,8 +67,8 @@ class SocketManager(
     /** Stops routing all tunnel traffic through an exit node. */
     suspend fun disableGateway(): SocketGatewayResponse = performRequest("POST", "/gateway/disable")
 
-    suspend fun updateMetadata(fingerprint: Fingerprint, postures: Postures): UpdateMetadataResponse {
-        val body = json.encodeToString(UpdateMetadataRequest(fingerprint, postures))
+    suspend fun updateMetadata(postures: Postures): UpdateMetadataResponse {
+        val body = json.encodeToString(UpdateMetadataRequest(postures))
         return performRequest("PUT", "/metadata", body)
     }
 

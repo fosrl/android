@@ -462,6 +462,20 @@ enum class TunnelStatus {
 @Serializable
 data class OlmError(
     val code: String,
+    val message: String,
+    // The organization's device posture requirements this device doesn't meet, when that is
+    // the reason.
+    val checks: List<PostureCheck>? = null
+)
+
+@Serializable
+data class PostureCheck(
+    // "platform", "osVersion", or the name of a value in Postures.
+    val id: String,
+    val label: String,
+    // "fail", or "unknown" when the check couldn't be read.
+    val status: String,
+    // What is wrong and how to fix it.
     val message: String
 )
 
@@ -615,7 +629,6 @@ fun accountDisplayName(account: Account): String {
 
 @Serializable
 data class UpdateMetadataRequest(
-    val fingerprint: Fingerprint,
     val postures: Postures
 )
 
@@ -649,19 +662,18 @@ fun Fingerprint.toMap(): Map<String, Any> = mapOf(
     "platformFingerprint" to platformFingerprint
 )
 
+/** A null value is left out of the report: the check couldn't be read on this device. */
 @Serializable
 data class Postures(
-    val autoUpdatesEnabled: Boolean,
-    val biometricsEnabled: Boolean,
-    val diskEncrypted: Boolean,
-    val firewallEnabled: Boolean,
-    val tpmAvailable: Boolean
+    val autoUpdatesEnabled: Boolean? = null,
+    val biometricsEnabled: Boolean? = null,
+    val diskEncrypted: Boolean? = null,
+    val tpmAvailable: Boolean? = null
 )
 
-fun Postures.toMap(): Map<String, Any> = mapOf(
-    "autoUpdatesEnabled" to autoUpdatesEnabled,
-    "biometricsEnabled" to biometricsEnabled,
-    "diskEncrypted" to diskEncrypted,
-    "firewallEnabled" to firewallEnabled,
-    "tpmAvailable" to tpmAvailable
-)
+fun Postures.toMap(): Map<String, Any> = buildMap {
+    autoUpdatesEnabled?.let { put("autoUpdatesEnabled", it) }
+    biometricsEnabled?.let { put("biometricsEnabled", it) }
+    diskEncrypted?.let { put("diskEncrypted", it) }
+    tpmAvailable?.let { put("tpmAvailable", it) }
+}

@@ -15,8 +15,11 @@ import android.util.Log
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.collectLatest
@@ -31,6 +34,8 @@ import net.pangolin.Pangolin.util.AuthManager
 import net.pangolin.Pangolin.util.AccountManager
 import net.pangolin.Pangolin.util.ConfigManager
 import net.pangolin.Pangolin.util.FingerprintManager
+import net.pangolin.Pangolin.ui.DevicePostureDialog
+import net.pangolin.Pangolin.util.PostureCheck
 import net.pangolin.Pangolin.util.SecretManager
 import net.pangolin.Pangolin.util.SocketManager
 import net.pangolin.Pangolin.util.TunnelManager
@@ -51,6 +56,7 @@ class MainActivity : BaseNavigationActivity() {
     private lateinit var secretManager: SecretManager
     private lateinit var socketManager: SocketManager
     private lateinit var fingerprintManager: FingerprintManager
+    private var devicePostureDialog: AlertDialog? = null
     
     // Tunnel manager
     private lateinit var tunnelManager: TunnelManager
@@ -398,7 +404,16 @@ class MainActivity : BaseNavigationActivity() {
         lifecycleScope.launch {
             tunnelManager.olmErrorFlow?.collectLatest { olmError ->
                 Log.w("MainActivity", "OLM error received: code=${olmError.code}, message=${olmError.message}")
-                showOlmErrorDialog(olmError.code, olmError.message)
+                // Failed posture checks get their own dialog, below.
+                if (olmError.checks.isNullOrEmpty()) {
+                    showOlmErrorDialog(olmError.code, olmError.message)
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                tunnelManager.failedPostureChecks.collect { checks -> showDevicePostureDialog(checks) }
             }
         }
 
@@ -446,6 +461,25 @@ class MainActivity : BaseNavigationActivity() {
             }
             .setNegativeButton("Dismiss", null)
             .show()
+    }
+
+    private fun showDevicePostureDialog(checks: List<PostureCheck>) {
+        // Without its listener, so that replacing the dialog doesn't count as the user closing it.
+        devicePostureDialog?.apply {
+            setOnDismissListener(null)
+            dismiss()
+        }
+        devicePostureDialog = null
+        if (checks.isEmpty()) return
+        devicePostureDialog = DevicePostureDialog.show(
+            context = this,
+            checks = checks,
+            onRetry = { connectTunnel() },
+            onDismiss = {
+                devicePostureDialog = null
+                tunnelManager.clearFailedPostureChecks()
+            },
+        )
     }
 
     private fun showOlmErrorDialog(code: String, message: String) {
@@ -952,6 +986,11 @@ class MainActivity : BaseNavigationActivity() {
     }
 
     override fun onDestroy() {
+        // Without its listener: a recreated activity shows the failed checks again.
+        devicePostureDialog?.apply {
+            setOnDismissListener(null)
+            dismiss()
+        }
         super.onDestroy()
     }
 
