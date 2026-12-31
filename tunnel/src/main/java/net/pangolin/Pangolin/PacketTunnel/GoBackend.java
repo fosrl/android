@@ -111,6 +111,8 @@ public final class GoBackend implements Backend {
 
     private static native String setSystemDNS(String serversJSON);
 
+    private static native String nativeRebindSocket();
+
     /**
      * Set the power mode of the OLM tunnel.
      * This is a static method that can be called from anywhere.
@@ -286,6 +288,7 @@ public final class GoBackend implements Backend {
     public void startSystemDnsMonitoring() {
         SystemDnsMonitor monitor = getSystemDnsMonitor();
         monitor.setCallback(this::pushSystemDnsServers);
+        monitor.setNetworkChangeCallback(this::rebindSocket);
         monitor.start();
 
         // Push a synchronous best-effort read immediately (this runs before the VPN
@@ -294,6 +297,15 @@ public final class GoBackend implements Backend {
         // during which olm would otherwise fall back to a hardcoded default DNS server.
         pushSystemDnsServers(monitor.getCurrentDnsServers());
         Log.d(TAG, "Started system DNS monitoring");
+    }
+
+    /** Moves olm to the device's new network, e.g. after switching from cellular to Wi-Fi. */
+    private void rebindSocket() {
+        try {
+            Log.i(TAG, "Underlying network changed, rebind result: " + nativeRebindSocket());
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to rebind olm to the new network", e);
+        }
     }
 
     private void pushSystemDnsServers(List<String> dnsServers) {

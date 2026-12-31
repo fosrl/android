@@ -40,6 +40,9 @@ import androidx.annotation.Nullable;
  * would actually use as the default network is reported: a carrier's DNS server is usually
  * unreachable from Wi-Fi and vice versa, so reporting the wrong network breaks every DNS
  * query that olm forwards upstream.
+ *
+ * It also reports when that network is replaced by another one, since olm's connections
+ * have to move with it.
  */
 public class SystemDnsMonitor {
     private static final String TAG = "SystemDnsMonitor";
@@ -52,9 +55,12 @@ public class SystemDnsMonitor {
     // API 31+: the network Android itself ranks best for the request. Guarded by lock.
     @Nullable private Network bestNetwork;
     @Nullable private List<String> lastReported;
+    // The network olm is using now. Guarded by lock.
+    @Nullable private Network currentNetwork;
     @Nullable private volatile String strictPrivateDnsServerName;
 
     @Nullable private SystemDnsCallback callback;
+    @Nullable private Runnable networkChangeCallback;
     @Nullable private ConnectivityManager.NetworkCallback networkCallback;
     @Nullable private HandlerThread callbackThread;
 
@@ -80,6 +86,14 @@ public class SystemDnsMonitor {
      */
     public void setCallback(@Nullable SystemDnsCallback callback) {
         this.callback = callback;
+    }
+
+    /**
+     * Set the callback for when the device moves to another underlying network. It runs after
+     * the new network's DNS servers were reported, so olm can resolve the server's hostname.
+     */
+    public void setNetworkChangeCallback(@Nullable Runnable callback) {
+        this.networkChangeCallback = callback;
     }
 
     /**
@@ -132,6 +146,7 @@ public class SystemDnsMonitor {
             linkProperties.clear();
             bestNetwork = null;
             lastReported = null;
+            currentNetwork = null;
         }
 
         NetworkRequest request = new NetworkRequest.Builder()
@@ -222,12 +237,15 @@ public class SystemDnsMonitor {
             linkProperties.clear();
             bestNetwork = null;
             lastReported = null;
+            currentNetwork = null;
         }
         Log.d(TAG, "Stopped system DNS monitoring");
     }
 
     private void reevaluate() {
         final List<String> servers;
+        final boolean dnsChanged;
+        final boolean networkChanged;
         synchronized (lock) {
             Network selected = selectNetwork();
             if (selected == null) {
@@ -239,12 +257,21 @@ public class SystemDnsMonitor {
             }
             updatePrivateDnsState(lp);
             servers = formatDnsServers(lp);
-            if (servers.isEmpty() || servers.equals(lastReported)) {
-                return;
+            dnsChanged = !servers.isEmpty() && !servers.equals(lastReported);
+            if (dnsChanged) {
+                lastReported = servers;
             }
-            lastReported = servers;
+            // The first network seen is the one olm started on
+            networkChanged = currentNetwork != null && !currentNetwork.equals(selected);
+            currentNetwork = selected;
         }
-        report(servers);
+        if (dnsChanged) {
+            report(servers);
+        }
+        Runnable changeCallback = networkChangeCallback;
+        if (networkChanged && changeCallback != null) {
+            changeCallback.run();
+        }
     }
 
     /**

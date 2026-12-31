@@ -392,5 +392,26 @@ func setSystemDNS(serversJSON *C.char) *C.char {
 	return C.CString("System DNS updated")
 }
 
+// rebindSocket is called when the device moves to another network, such as from
+// cellular to Wi-Fi. olm's sockets and server connection are tied to the
+// previous one.
+//
+//export rebindSocket
+func rebindSocket() *C.char {
+	tunnelMutex.Lock()
+	running := tunnelRunning
+	tunnelMutex.Unlock()
+
+	if !running || olmInstance == nil {
+		return C.CString("Error: Tunnel not running")
+	}
+
+	if err := olmInstance.RebindSocket(); err != nil {
+		appLogger.Error("Failed to rebind socket: %v", err)
+		return C.CString(fmt.Sprintf("Error: Failed to rebind socket: %v", err))
+	}
+	return C.CString("Socket rebound")
+}
+
 // We need an entry point; it's ok for this to be empty
 func main() {}
