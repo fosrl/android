@@ -283,6 +283,10 @@ public class NetworkSettingsPoller {
     public static void applySettingsToBuilder(VpnService.Builder builder, NetworkSettings settings, String tunnelName) {
         builder.setSession(tunnelName);
 
+        // FCM can bypass a bypassable VPN for its push channel. Without this,
+        // GMS may select the VPN for MCS and fail to reconnect.
+        builder.allowBypass();
+
         // Set MTU
         Integer mtu = settings.getMtu();
         if (mtu != null && mtu > 0) {
