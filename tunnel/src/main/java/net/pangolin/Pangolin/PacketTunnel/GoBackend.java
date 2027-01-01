@@ -433,6 +433,9 @@ public final class GoBackend implements Backend {
         final VpnService.Builder builder = service.getBuilder();
         builder.setSession(tunnel.getName());
 
+        // Keep FCM's push channel eligible to use the underlying network.
+        builder.allowBypass();
+
         // Set a minimal MTU
         builder.setMtu(config.getMtu());
 
